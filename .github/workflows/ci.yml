@@ -1,0 +1,32 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e ".[dev]"
+      - run: ruff check src tests && ruff format --check src tests
+      - run: pytest -q
+      - name: JavaScript syntax
+        run: node --check web/app.js && node --check web/sw.js
+
+  e2e:
+    # the real web app in Chromium: GPS capture, offline outbox, QR ticket, agent intake, exporter GeoJSON
+    runs-on: ubuntu-latest
+    needs: test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e . playwright
+      - run: python -m playwright install --with-deps chromium
+      - run: python tests/e2e/run_e2e.py

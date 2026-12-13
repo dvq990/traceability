@@ -1,0 +1,14 @@
+{
+ "type": "FeatureCollection",
+ "name": "sample-forest-loss-after-2020-demo-area (sample data, not a real map)",
+ "features": [
+  {
+   "type": "Feature",
+   "properties": {"note": "Sample area of forest lost after 31/12/2020, for the demo only"},
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [[[108.0528, 12.7041], [108.0556, 12.7046], [108.0560, 12.7012], [108.0533, 12.7006], [108.0528, 12.7041]]]
+   }
+  }
+ ]
+}
