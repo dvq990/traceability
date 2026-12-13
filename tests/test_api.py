@@ -1,24 +1,23 @@
 from __future__ import annotations
 
+from conftest import open_tickets
+
 from sovuon import eudr
 
 SEASON = "2026/27"
-
-
-def open_ticket(client, headers, code_prefix=None):
-    tickets = client.get("/api/tickets", headers=headers).json()
-    return [t for t in tickets if t["status"] == "open"]
 
 
 def test_wrong_pin_is_rejected(client):
     assert client.post("/api/login", json={"phone": "0905555101", "pin": "0000"}).status_code == 401
 
 
-def test_farmer_sees_only_own_household(client, h1, h3):
-    t3 = open_ticket(client, h3)[0]["code"]
+def test_farmer_sees_only_own_household(client, h1, h3, sha):
+    t3 = open_tickets(client, h3)[0]["code"]
     assert client.get(f"/api/tickets/{t3}", headers=h1).status_code == 403
     assert [h["id"] for h in client.get("/api/households", headers=h1).json()] == ["H1"]
-    assert client.post("/api/households/H3/consent", headers=h1, json={"given": True}).status_code == 403
+    r = client.post("/api/households/H3/consent", headers=h1, json={"given": True, "notice_sha256": sha})
+    assert r.status_code == 403
+    assert client.get("/api/households/H3/access-log", headers=h1).status_code == 403
 
 
 def test_resending_a_plot_after_a_dropped_connection_does_not_duplicate(client, h1):
@@ -57,40 +56,21 @@ def test_agent_records_on_behalf_and_source_is_marked(client, agent):
     assert p["source"] == "gps-by-agent"
 
 
-def test_full_flow_to_a_valid_eu_geojson_package(client, h1, agent, exporter):
-    code = open_ticket(client, h1)[0]["code"]
-    ticket = client.get(f"/api/tickets/{code}", headers=agent).json()
-    assert not [i for i in ticket["issues"] if i["level"] == "bad"]
-    rec = client.post(
-        "/api/receipts",
-        headers=agent,
-        json={"client_id": "r-1", "ticket_code": code, "kg": 2380, "moisture": 13.0},
-    ).json()
-    assert rec["eu_eligible"] == 1
-    lot = client.post(
-        "/api/lots", headers=exporter, json={"name": "Container 1", "receipt_ids": ["PN-0001", rec["id"]]}
-    ).json()
-    assert lot["ok"], lot
-    assert {g["group"] for g in lot["groups"]} >= {"Khối lượng", "Tọa độ thửa", "Thời gian thu hoạch"}
-    r = client.get(f"/api/lots/{lot['lot_id']}/geojson", headers=exporter)
-    assert r.status_code == 200
-    fc = r.json()
-    assert eudr.validate_eu_geojson(fc) == []
-    for f in fc["features"]:
-        assert "ProducerName" not in f["properties"]
-        assert f["properties"]["ProducerCountry"] == "VN"
-        if f["geometry"]["type"] == "Point":
-            assert isinstance(f["properties"]["Area"], float)
-        else:
-            ring = f["geometry"]["coordinates"][0]
-            assert ring[0] == ring[-1] and len(ring) >= 4
-    log = client.get("/api/households/H1/access-log", headers=h1).json()
-    assert any(a["action"].startswith("xuất gói tọa độ") for a in log)
-    assert any(a["action"] == "nhận hàng" for a in log)
+def test_purchase_lot_passes_seven_groups(ready_lot):
+    assert {g["group"] for g in ready_lot["groups"]} == {
+        "Không phá rừng, hợp pháp",
+        "Mô tả sản phẩm",
+        "Khối lượng",
+        "Quốc gia",
+        "Tọa độ thửa",
+        "Thời gian thu hoạch",
+        "Định danh, đồng ý",
+    }
+    assert ready_lot["kg"] == 8950 + 2380
 
 
 def test_deforestation_and_no_consent_keep_coffee_out_of_the_eu_stream(client, h3, agent, exporter):
-    code = open_ticket(client, h3)[0]["code"]
+    code = open_tickets(client, h3)[0]["code"]
     rec = client.post(
         "/api/receipts", headers=agent, json={"client_id": "r-3", "ticket_code": code, "kg": 1780}
     ).json()
@@ -101,7 +81,7 @@ def test_deforestation_and_no_consent_keep_coffee_out_of_the_eu_stream(client, h
     assert r.status_code == 422
 
 
-def test_selling_more_than_the_plot_can_grow_blocks_the_export(client, h1, agent, exporter):
+def test_selling_more_than_the_plot_can_grow_fails_the_lot(client, h1, agent, exporter):
     big = client.post(
         "/api/tickets",
         headers=h1,
@@ -113,21 +93,28 @@ def test_selling_more_than_the_plot_can_grow_blocks_the_export(client, h1, agent
     ).json()
     lot = client.post("/api/lots", headers=exporter, json={"name": "y", "receipt_ids": [rec["id"]]}).json()
     assert not lot["ok"]
-    assert client.get(f"/api/lots/{lot['lot_id']}/geojson", headers=exporter).status_code == 409
-
-
-def test_withdrawn_consent_fails_the_identity_group(client, exporter):
-    h2 = client.post("/api/login", json={"phone": "0905555102", "pin": "1111"}).json()["token"]
-    client.post(
-        "/api/households/H2/consent", headers={"Authorization": f"Bearer {h2}"}, json={"given": False}
+    r = client.post(
+        "/api/batches",
+        headers=exporter,
+        json={
+            "name": "b",
+            "lot_ids": [lot["lot_id"]],
+            "input_kg": 5900,
+            "outputs": [{"grade": "R1", "kg": 5800}],
+        },
     )
+    assert r.status_code == 422 and "7 nhóm" in r.json()["detail"]
+
+
+def test_withdrawn_consent_fails_the_identity_group(client, h2, exporter):
+    client.post("/api/households/H2/consent", headers=h2, json={"given": False})
     lot = client.post("/api/lots", headers=exporter, json={"name": "z", "receipt_ids": ["PN-0001"]}).json()
     ident = next(g for g in lot["groups"] if g["group"] == "Định danh, đồng ý")
     assert not ident["ok"]
 
 
 def test_a_receipt_cannot_be_taken_twice(client, h1, agent):
-    code = open_ticket(client, h1)[0]["code"]
+    code = open_tickets(client, h1)[0]["code"]
     client.post("/api/receipts", headers=agent, json={"client_id": "a", "ticket_code": code, "kg": 100})
     r = client.post("/api/receipts", headers=agent, json={"client_id": "b", "ticket_code": code, "kg": 100})
     assert r.status_code == 409

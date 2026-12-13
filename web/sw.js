@@ -1,6 +1,6 @@
 // App shell cache so the app opens in the field without signal. API calls are handled by app.js
 // (cached reads, queued writes), so the service worker never touches /api/.
-const CACHE = "sovuon-v1";
+const CACHE = "sovuon-v2";
 const SHELL = ["./", "index.html", "styles.css", "app.js", "vendor/qrcode.js", "manifest.webmanifest", "icon.svg"];
 
 self.addEventListener("install", (e) => {

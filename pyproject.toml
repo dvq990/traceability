@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sovuon"
-version = "0.1.0"
+version = "0.2.0"
 description = "Sổ Vườn: EUDR traceability records for smallholder coffee farms (farmer, agent, exporter)"
 readme = "README.md"
 requires-python = ">=3.10"

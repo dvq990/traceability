@@ -61,8 +61,10 @@ def seed(settings: config.Settings | None = None) -> None:
         return {"Authorization": f"Bearer {t}"}
 
     f1, f2, f3 = farmer("0905555101"), farmer("0905555102"), farmer("0905555103")
-    c.post("/api/households/H1/consent", headers=f1, json={"given": True})
-    c.post("/api/households/H2/consent", headers=f2, json={"given": True})
+    sha = c.get("/api/privacy/notice").json()["sha256"]
+    for h, hid in ((f1, "H1"), (f2, "H2")):
+        r = c.post(f"/api/households/{hid}/consent", headers=h, json={"given": True, "notice_sha256": sha})
+        assert r.status_code == 200, r.text
 
     plots = [
         (

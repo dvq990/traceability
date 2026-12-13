@@ -31,6 +31,11 @@ def consent_given(conn: sqlite3.Connection, household_id: str) -> bool:
     return bool(row and row["given"])
 
 
+def is_restricted(conn: sqlite3.Connection, household_id: str) -> bool:
+    row = conn.execute("SELECT restricted FROM households WHERE id = ?", (household_id,)).fetchone()
+    return bool(row and row["restricted"])
+
+
 def ticket_plots(conn: sqlite3.Connection, code: str) -> list[sqlite3.Row]:
     return conn.execute(
         "SELECT p.* FROM ticket_plots tp JOIN plots p ON p.id = tp.plot_id WHERE tp.code = ? ORDER BY p.id",
@@ -63,6 +68,14 @@ def ticket_issues(conn: sqlite3.Connection, code: str, settings: Settings) -> li
     if t is None:
         return [Issue("bad", "TICKET_NOT_FOUND", "Không tìm thấy phiếu.")]
     issues: list[Issue] = []
+    if is_restricted(conn, t["household_id"]):
+        issues.append(
+            Issue(
+                "bad",
+                "RESTRICTED",
+                "Hộ đã yêu cầu hạn chế xử lý hoặc xóa dữ liệu: không dùng cho hàng đi EU.",
+            )
+        )
     if not consent_given(conn, t["household_id"]):
         issues.append(
             Issue("bad", "NO_CONSENT", "Hộ chưa đồng ý chia sẻ dữ liệu: chưa dùng được cho hàng đi EU.")
@@ -93,7 +106,7 @@ def ticket_issues(conn: sqlite3.Connection, code: str, settings: Settings) -> li
     return issues
 
 
-def _lot_rows(
+def lot_rows(
     conn: sqlite3.Connection, lot_id: str
 ) -> tuple[list[sqlite3.Row], list[sqlite3.Row], list[sqlite3.Row]]:
     receipts = conn.execute(
@@ -116,7 +129,7 @@ def lot_check(conn: sqlite3.Connection, lot_id: str, settings: Settings) -> dict
     lot = conn.execute("SELECT * FROM lots WHERE id = ?", (lot_id,)).fetchone()
     if lot is None:
         raise KeyError(lot_id)
-    receipts, tickets, plots = _lot_rows(conn, lot_id)
+    receipts, tickets, plots = lot_rows(conn, lot_id)
     issues_of = {p["id"]: json.loads(p["issues"]) for p in plots}
     kg = sum(r["kg"] for r in receipts)
 
@@ -172,6 +185,11 @@ def lot_check(conn: sqlite3.Connection, lot_id: str, settings: Settings) -> dict
                 f"hộ {t['household_id']} chưa đồng ý chia sẻ"
                 for t in tickets
                 if not consent_given(conn, t["household_id"])
+            ]
+            + [
+                f"hộ {hid} đã yêu cầu hạn chế xử lý hoặc xóa: chỉ được lưu"
+                for hid in sorted({t["household_id"] for t in tickets})
+                if is_restricted(conn, hid)
             ],
             f"{len({t['household_id'] for t in tickets})} hộ, {len({r['agent_user'] for r in receipts})} đại lý có hồ sơ",
         ),
@@ -189,8 +207,7 @@ def lot_check(conn: sqlite3.Connection, lot_id: str, settings: Settings) -> dict
     }
 
 
-def lot_geojson(conn: sqlite3.Connection, lot_id: str) -> dict:
-    _, _, plots = _lot_rows(conn, lot_id)
+def plots_geojson(conn: sqlite3.Connection, plots: list[sqlite3.Row]) -> dict:
     features = []
     for p in plots:
         hh = conn.execute(
